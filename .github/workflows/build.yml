@@ -1,7 +1,8 @@
 name: Build
 on:
   push:
-  pull_request:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       kdrive_ref:
