@@ -1,0 +1,25 @@
+From 15eb8854b51536cd1b82db7c911cc809061bd8c2 Mon Sep 17 00:00:00 2001
+From: cultleader <cultleader29@gmail.com>
+Date: Tue, 29 Dec 2026 12:51:07 +0200
+Subject: [PATCH 4/6] renderer: default r_skyportal_nocull to 1 for Remix
+
+---
+ renderer/tr_init.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/renderer/tr_init.c b/renderer/tr_init.c
+index e89db98..bb8ee58 100644
+--- a/renderer/tr_init.c
++++ b/renderer/tr_init.c
+@@ -769,7 +769,7 @@ __declspec(noinline) void __cdecl R_Register(void)
+     r_light_nolight = ri.Cvar_Get("r_light_nolight", "0", CVAR_ARCHIVE);
+     r_skyportal = ri.Cvar_Get("r_skyportal", "0", 0);
+     r_skyportal_origin = ri.Cvar_Get("r_skyportal_origin", "0 0 0", 0);
+-    r_skyportal_nocull = ri.Cvar_Get("r_skyportal_nocull", "0", CVAR_ARCHIVE);
++    r_skyportal_nocull = ri.Cvar_Get("r_skyportal_nocull", "1", CVAR_ARCHIVE);
+     r_farplane = ri.Cvar_Get("r_farplane", "0", 0);
+     r_farplane_color = ri.Cvar_Get("r_farplane_color", ".5 .5 .5", 0);
+     r_farplane_nocull = ri.Cvar_Get("r_farplane_nocull", "0", 0);
+-- 
+2.56.1.windows.1
+

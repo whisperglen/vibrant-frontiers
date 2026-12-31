@@ -1,0 +1,238 @@
+From ebdfb278307dd44c3ffad1114915e062bf7f3fcb Mon Sep 17 00:00:00 2001
+From: cultleader <cultleader29@gmail.com>
+Date: Tue, 29 Dec 2026 12:52:07 +0200
+Subject: [PATCH 5/6] renderer: add QindieGL Remix front end (lights, camera,
+ UI marker, flashlight)
+
+---
+ renderer/tr_bsp.c    |  2 ++
+ renderer/tr_cmds.c   |  2 ++
+ renderer/tr_init.c   |  2 ++
+ renderer/tr_main.c   | 12 ++++++++++--
+ renderer/tr_scene.c  |  4 ++++
+ renderer/tr_sprite.c |  2 ++
+ renderer/win_qgl.c   | 24 ++++++++++++++++++++++++
+ 7 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/renderer/tr_bsp.c b/renderer/tr_bsp.c
+index 669b2ec..e9c5ab4 100644
+--- a/renderer/tr_bsp.c
++++ b/renderer/tr_bsp.c
+@@ -12,6 +12,7 @@ version 2 or later (see COPYING.txt).
+ #include <string.h>
+ #include <math.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ int c_gridVerts;
+ int c_subdivisions;
+@@ -1133,6 +1134,7 @@ void __cdecl RE_LoadWorldMap(const char *name)
+     fileHandle_t f;
+     loadedLump_t a, b, c;
+ 
++    R_RmxBeginLoadWorldMap(name);
+     UI_SetLoadingStage(7);
+     CL_UpdateLoadingScreen();
+ 
+diff --git a/renderer/tr_cmds.c b/renderer/tr_cmds.c
+index b552f7f..09c2a1e 100644
+--- a/renderer/tr_cmds.c
++++ b/renderer/tr_cmds.c
+@@ -13,6 +13,7 @@ version 2 or later (see COPYING.txt).
+ #include <stddef.h>
+ #include <string.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ 
+ volatile int renderThreadActive;
+@@ -212,6 +213,7 @@ void __cdecl RE_BeginFrame(int stereoFrame)
+ {
+     drawBufferCommand_t *cmd;
+ 
++    R_RmxBeginFrame();
+     if (!tr.registered)
+         return;
+     glState.finishCalled = 0;
+diff --git a/renderer/tr_init.c b/renderer/tr_init.c
+index bb8ee58..b37757b 100644
+--- a/renderer/tr_init.c
++++ b/renderer/tr_init.c
+@@ -798,6 +798,7 @@ __declspec(noinline) void __cdecl R_Register(void)
+ 
+     R_RmxInitShaderOptions();
+     R_RmxInitNormalOptions();
++    R_RmxRegister();
+ }
+ 
+ /* Alice: only the GL_ARB_texture_env_combine interpolate stage (the
+@@ -820,6 +821,7 @@ void __cdecl R_InitExtensions(void)
+ 
+ __declspec(noinline) void __cdecl RE_Shutdown(int destroyWindow)
+ {
++    R_RmxShutdown();
+     ri.Printf(PRINT_ALL, "RE_Shutdown( %i )\n", destroyWindow);
+ 
+     ri.Cmd_RemoveCommand("modellist");
+diff --git a/renderer/tr_main.c b/renderer/tr_main.c
+index 028d31a..2c6d7ee 100644
+--- a/renderer/tr_main.c
++++ b/renderer/tr_main.c
+@@ -22,6 +22,7 @@ version 2 or later (see COPYING.txt).
+ #include <stdlib.h>
+ #include <math.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ trGlobals_t tr;
+ refimport_t ri;
+@@ -1014,6 +1015,7 @@ __declspec(noinline) void __cdecl R_AddDrawSurf(void *surface, const shader_t *s
+     drawSurf_t *drawSurfs = ((drawSurf_t *)(tr.refdef.drawSurfs));
+     int index = tr.refdef.numDrawSurfs & DRAWSURF_MASK;
+ 
++    R_RmxAddDrawSurf(surface, shader);
+     drawSurfs[index].sort = ((((uint32_t)shader->sortedIndex << 19) | (uint32_t)fogIndex) << QSORT_FOGNUM_SHIFT) |
+                             ((uint32_t)dlightMap & 3) | (uint32_t)tr.shiftedEntityNum;
+     drawSurfs[index].surface = surface;
+@@ -1099,18 +1101,24 @@ void __cdecl R_AddEntitySurfaces(void)
+                 R_GetShaderByHandle(ent->e.customShader);
+                 R_AddDrawSurf(&entitySurface, ((shader_t *)(tr.defaultShader)), 0, 0);
+                 break;
+-            case MOD_BRUSH:
++            case MOD_BRUSH: {
++                const refEntity_t *prev = R_RmxSetFlameEntity(&ent->e);
+                 R_AddBrushModelSurfaces(ent);
++                R_RmxSetFlameEntity(prev);
+                 break;
++            }
+             case MOD_MESH:
+                 R_AddMD3Surfaces(ent);
+                 break;
+             case MOD_ANIM:
+                 R_AddAnimSurfaces(ent);
+                 break;
+-            case MOD_TIKI:
++            case MOD_TIKI: {
++                const refEntity_t *prev = R_RmxSetFlameEntity(&ent->e);
+                 R_AddTikiSurfaces(ent);
++                R_RmxSetFlameEntity(prev);
+                 break;
++            }
+             case MOD_SPRITE_OR_NONE:
+                 break;
+             default:
+diff --git a/renderer/tr_scene.c b/renderer/tr_scene.c
+index b31d7cc..2b4da8f 100644
+--- a/renderer/tr_scene.c
++++ b/renderer/tr_scene.c
+@@ -9,6 +9,7 @@ version 2 or later (see COPYING.txt).
+ #include <stdint.h>
+ #include <string.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ /* The original scene object supplied these zero-initialized common symbols. */
+ int r_firstSceneDrawSurf = 0, r_firstSceneSpriteSurf = 0;
+@@ -32,6 +33,7 @@ void __cdecl RE_RenderScene(const refdef_t *fd)
+     viewParms_t view;
+     backEndData_t *backend;
+     int startTime, changed = 0, i;
++    R_RmxRenderScene(fd);
+     if (tr.registered == 0)
+         return;
+     GLimp_LogComment("====== RE_RenderScene =====\n");
+@@ -237,6 +239,7 @@ void __cdecl RE_AddRefEntityToScene(const refEntity_t *entity)
+ {
+     int count;
+     trRefEntity_t *record;
++    R_RmxAddRefEntity(entity);
+     if (tr.registered == 0)
+         return;
+     count = r_numentities;
+@@ -281,6 +284,7 @@ void __cdecl RE_AddLightToScene(const float *origin, float intensity, uint32_t r
+ {
+     int count;
+     dlight_t *light;
++    R_RmxAddLight(origin, intensity, red, green, blue);
+     if (tr.registered == 0)
+         return;
+     count = r_numdlights;
+diff --git a/renderer/tr_sprite.c b/renderer/tr_sprite.c
+index 347687e..0cf8e7b 100644
+--- a/renderer/tr_sprite.c
++++ b/renderer/tr_sprite.c
+@@ -11,6 +11,7 @@ version 2 or later (see COPYING.txt).
+ #include <math.h>
+ #include <string.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+  /* returns the length on the x87 stack */
+ 
+@@ -55,6 +56,7 @@ void __cdecl RB_DrawSprite(const refSprite_t *sprite)
+     int i,k;
+     uint32_t base_vertex, base_index;
+ 
++    R_RmxDrawSprite(sprite);
+     if (!sprite->hModel) {
+         ri.Printf(3,"No model found for Sprite\n");
+         return;
+diff --git a/renderer/win_qgl.c b/renderer/win_qgl.c
+index 4765917..d0a8f98 100644
+--- a/renderer/win_qgl.c
++++ b/renderer/win_qgl.c
+@@ -25,6 +25,8 @@ static int qglSDLLoaded;   // SDL_GL_LoadLibrary succeeded
+ #include <time.h>
+ #include "tr_public.h"
+ #include "tr_local.h"
++#include "tr_rmx.h"
++#include "qindie_rmx.h"
+ #include "../win32/glw_win.h"
+ 
+ #define _3DFX_DRIVER_NAME "3dfxvgl"
+@@ -2810,6 +2812,7 @@ static void APIENTRY logViewport(GLint x, GLint y, GLsizei width, GLsizei height
+ void QGL_Shutdown( void )
+ {
+     ri.Printf( PRINT_ALL, "...shutting down QGL\n" );
++    rmx_interface_shutdown();
+ 
+ #ifdef USE_SDL
+     if ( qglSDLLoaded )
+@@ -3193,6 +3196,24 @@ void QGL_Shutdown( void )
+ #    define GPA( a ) GetProcAddress( glw_state.hinstOpenGL, a )
+ #endif
+ 
++static rmx_proc_t QGL_GetRmxProc( const char *name )
++{
++#ifdef USE_SDL
++    rmx_proc_t proc = (rmx_proc_t)SDL_GL_GetProcAddress( name );
++#    ifdef _WIN32
++    if ( !proc )
++    {
++        HMODULE h = GetModuleHandleA( "opengl32.dll" );
++        if ( h )
++            proc = (rmx_proc_t)GetProcAddress( h, name );
++    }
++#    endif
++    return proc;
++#else
++    return glw_state.hinstOpenGL ? (rmx_proc_t)GetProcAddress( glw_state.hinstOpenGL, name ) : NULL;
++#endif
++}
++
+ /*
+ ** QGL_Init
+ **
+@@ -3625,6 +3646,9 @@ qboolean QGL_Init( const char *dllname )
+     // check logging
+     QGL_EnableLogging( r_logFile->integer );
+ 
++    rmx_interface_init( QGL_GetRmxProc );
++    R_RmxOnGLInit();
++
+     return qtrue;
+ }
+ 
+-- 
+2.56.1.windows.1
+

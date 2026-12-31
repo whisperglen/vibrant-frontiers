@@ -1,0 +1,38 @@
+From 3dd075953b817ba56bad1e13c7241ee2f8a1bf8e Mon Sep 17 00:00:00 2001
+From: cultleader <cultleader29@gmail.com>
+Date: Tue, 29 Dec 2026 12:48:29 +0200
+Subject: [PATCH 1/6] renderer: add r_vertexLight 2 to strip lightmaps while
+ keeping terrain blends
+
+---
+ renderer/tr_shader.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/renderer/tr_shader.c b/renderer/tr_shader.c
+index c382ac6..97b45ae 100644
+--- a/renderer/tr_shader.c
++++ b/renderer/tr_shader.c
+@@ -17,6 +17,7 @@ version 2 or later (see COPYING.txt).
+ #include <string.h>
+ #include "tr_local.h"
+ #include "tr_public.h"
++#include "tr_rmx.h"
+ 
+ enum
+ {
+@@ -1397,9 +1398,11 @@ static void VertexLightingCollapse(void)
+     }
+ }
+ 
+-/* Vertex-lighting stage collapse: returns the number of stages left (1). */
++/* Vertex-lighting stage collapse: returns the number of stages left. */
+ __declspec(noinline) int __cdecl VertexLightingCollapseStages(void)
+ {
++    if (r_vertexLight->integer == 2)
++        return R_RmxVertexLightingRemoveLightmaps(unfoggedStages, MAX_SHADER_STAGES, shader.p.sort, shader.p.lightmapIndex);
+     VertexLightingCollapse();
+     return 1;
+ }
+-- 
+2.56.1.windows.1
+

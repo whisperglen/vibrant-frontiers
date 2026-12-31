@@ -1,0 +1,211 @@
+From 1022ef187d4982b7fccc1b963415b17827d1ec82 Mon Sep 17 00:00:00 2001
+From: cultleader <cultleader29@gmail.com>
+Date: Tue, 29 Dec 2026 12:49:33 +0200
+Subject: [PATCH 2/6] renderer: add Remix shader stage options and GPU UV
+ transforms
+
+---
+ renderer/tr_init.c       |  3 +++
+ renderer/tr_shade.c      | 38 ++++++++++++++++++++++++++++++++++++--
+ renderer/tr_shade_calc.c | 24 ++++++++++++++++++++++--
+ 3 files changed, 61 insertions(+), 4 deletions(-)
+
+diff --git a/renderer/tr_init.c b/renderer/tr_init.c
+index 6c9442e..4281903 100644
+--- a/renderer/tr_init.c
++++ b/renderer/tr_init.c
+@@ -18,6 +18,7 @@ version 2 or later (see COPYING.txt).
+ #include <stdarg.h>
+ #include <math.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ 
+ /* ---- globals ----------------------------------------------------------------- */
+@@ -794,6 +795,8 @@ __declspec(noinline) void __cdecl R_Register(void)
+     ri.Cmd_AddCommand("screenshot", R_ScreenShot_f);
+     ri.Cmd_AddCommand("gfxinfo", GfxInfo_f);
+     pc_imageTime = 0;
++
++    R_RmxInitShaderOptions();
+ }
+ 
+ /* Alice: only the GL_ARB_texture_env_combine interpolate stage (the
+diff --git a/renderer/tr_shade.c b/renderer/tr_shade.c
+index 7b245d9..bd271bc 100644
+--- a/renderer/tr_shade.c
++++ b/renderer/tr_shade.c
+@@ -13,6 +13,7 @@ version 2 or later (see COPYING.txt).
+ #include <stdint.h>
+ #include <string.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ shaderCommands_t tess;
+ int hitIndexes[TESS_MAX_INDICES];
+@@ -444,6 +445,19 @@ __declspec(noinline) void __cdecl ComputeColors(shaderStage_t *pStage)
+ {
+     int i;
+     unsigned char *colors = tess.svarsColors[0];
++    int rmxOrigRgbGen = 0, rmxOrigAlphaGen = 0, rmxOrigFog = 0;
++    int rmxNeutralize = r_novertex_colors && r_novertex_colors->integer && !backEnd.projection2D &&
++                        RB_RmxShouldNeutralizeRGB(pStage->rgbGen, pStage->alphaGen);
++
++    if (rmxNeutralize) {
++        rmxOrigRgbGen = pStage->rgbGen;
++        rmxOrigAlphaGen = pStage->alphaGen;
++        rmxOrigFog = pStage->adjustColorsForFog;
++        pStage->rgbGen = CGEN_IDENTITY;
++        if (rmxOrigAlphaGen == AGEN_SKIP && (rmxOrigRgbGen == CGEN_EXACT_VERTEX || rmxOrigRgbGen == CGEN_VERTEX))
++            pStage->alphaGen = AGEN_VERTEX;
++        pStage->adjustColorsForFog = ACFF_NONE;
++    }
+ 
+     switch (pStage->rgbGen) {
+     case CGEN_IDENTITY:
+@@ -579,6 +593,13 @@ __declspec(noinline) void __cdecl ComputeColors(shaderStage_t *pStage)
+         break;
+     }
+ 
++    if (rmxNeutralize) {
++        pStage->rgbGen = rmxOrigRgbGen;
++        pStage->alphaGen = rmxOrigAlphaGen;
++        pStage->adjustColorsForFog = rmxOrigFog;
++        return;
++    }
++
+     if (!pStage->adjustColorsForFog) return;
+     if (pStage->fogAlphaVariant) {
+         switch (pStage->adjustColorsForFog) {
+@@ -601,12 +622,14 @@ __declspec(noinline) void __cdecl ComputeColors(shaderStage_t *pStage)
+ __declspec(noinline) void __cdecl ComputeTexCoords(shaderStage_t *pStage)
+ {
+     int i, b, tm;
++    int rmxGpuUv = r_gpu_uv_transform && r_gpu_uv_transform->integer && RB_RmxBeginTexCoords();
+ 
+     for (b = 0; b < 2; b++) {
+         const textureBundle_t *bundle = &pStage->bundle[b];
+         float *st = tess.svarsTexcoords[b][0];
+ 
+-        if (!bundle->image[0]) return;
++        if (!bundle->image[0]) break;
++        if (rmxGpuUv) RB_RmxSetTexCoordBundle(b);
+         switch (bundle->tcGen) {
+         case TCGEN_IDENTITY:
+             memset(st, 0, tess.numVertices * 8);
+@@ -624,7 +647,14 @@ __declspec(noinline) void __cdecl ComputeTexCoords(shaderStage_t *pStage)
+             }
+             break;
+         case TCGEN_ENVIRONMENT_MAPPED:
+-            RB_CalcEnvironmentTexCoords(st);
++            if (r_environmentMapping && !r_environmentMapping->integer) {
++                for (i = 0; i < tess.numVertices; i++) {
++                    st[i * 2 + 0] = tess.texcoords[i][0];
++                    st[i * 2 + 1] = tess.texcoords[i][1];
++                }
++            } else {
++                RB_CalcEnvironmentTexCoords(st);
++            }
+             break;
+         case TCGEN_FOG:
+             RB_CalcFogTexCoords(st);
+@@ -643,6 +673,7 @@ __declspec(noinline) void __cdecl ComputeTexCoords(shaderStage_t *pStage)
+         default:
+             ri.Printf(PRINT_DEVELOPER_LEVEL, "WARNING: invalid tcGen '%d' specified for shader '%s'\n",
+                       bundle->tcGen, ((const char *)(tess.shader)));
++            if (rmxGpuUv) RB_RmxEndTexCoords();
+             return;
+         }
+ 
+@@ -688,6 +719,8 @@ __declspec(noinline) void __cdecl ComputeTexCoords(shaderStage_t *pStage)
+             }
+         }
+     }
++
++    if (rmxGpuUv) RB_RmxEndTexCoords();
+ }
+ 
+ static void ComputeFog(void)
+@@ -801,6 +834,7 @@ void __cdecl RB_StageIteratorGeneric(void)
+ 
+     shader = SHADER;
+     if (shader->polygonOffset) qglDisable(GL_POLYGON_OFFSET_FILL);
++    RB_RmxEndStageIteratorGeneric();
+ }
+ 
+ void __cdecl RB_StageIteratorVertexLitTextureUnfogged(void)
+diff --git a/renderer/tr_shade_calc.c b/renderer/tr_shade_calc.c
+index 9c565fb..534401c 100644
+--- a/renderer/tr_shade_calc.c
++++ b/renderer/tr_shade_calc.c
+@@ -13,6 +13,7 @@ version 2 or later (see COPYING.txt).
+ #include <stdint.h>
+ #include <string.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ #include "../qcommon/tiki.h"
+ 
+ float fogTexCoords[TESS_MAX_VERTICES][2];
+@@ -568,7 +569,15 @@ void __cdecl RB_CalcEnvironmentTexCoords(float *st)
+ __declspec(noinline) void __cdecl RB_CalcTurbulentTexCoords(const waveForm_t *wf, float *st)
+ {
+     int i;
+-    float now = (float)((double)wf->frequency * backEnd.refdef.floatTime + wf->phase);
++    float now;
++
++    if (r_turbulentTextures && r_turbulentTextures->integer != 1) {
++        if (r_turbulentTextures->integer == 2)
++            RB_RmxTurbulentTexCoords(wf);
++        return;
++    }
++
++    now = (float)((double)wf->frequency * backEnd.refdef.floatTime + wf->phase);
+     for (i = 0; i < tess.numVertices; i++, st += 2) {
+         const float *xyz = tess.positions[i];
+         int s = FloatToInt((((double)xyz[2] + xyz[0]) * 0.0078125 * 0.125 + now) * 1024.0);
+@@ -582,6 +591,8 @@ __declspec(noinline) void __cdecl RB_CalcTurbulentTexCoords(const waveForm_t *wf
+ __declspec(noinline) void __cdecl RB_CalcScaleTexCoords(const float scale[2], float *st)
+ {
+     int i;
++    if (r_gpu_uv_transform && r_gpu_uv_transform->integer && RB_RmxScaleTexCoords(scale))
++        return;
+     for (i = 0; i < tess.numVertices; i++, st += 2) {
+         st[0] = scale[0] * st[0];
+         st[1] = scale[1] * st[1];
+@@ -594,6 +605,8 @@ __declspec(noinline) void __cdecl RB_CalcOffsetTexCoords(const float offset[2],
+ {
+     int i;
+     float s, t;
++    if (r_gpu_uv_transform && r_gpu_uv_transform->integer && RB_RmxOffsetTexCoords(offset))
++        return;
+     if (offset[0] == TEXMOD_FROM_ENTITY) s = (float)(ENTITY_TEXMOD_SHORT(0) * 6.103515625e-05);
+     else s = offset[0];
+     if (offset[1] == TEXMOD_FROM_ENTITY) t = (float)(ENTITY_TEXMOD_SHORT(1) * 6.103515625e-05);
+@@ -701,9 +714,14 @@ void __cdecl RB_CalcMacroTexCoords(const float scale[2], float *st)
+ __declspec(noinline) void __cdecl RB_CalcScrollTexCoords(const float scrollSpeed[2], float *st)
+ {
+     int i;
+-    float timeScale = backEnd.refdef.floatTime;
++    float timeScale;
+     float adjustedScrollS, adjustedScrollT;
+ 
++    if (r_gpu_uv_transform && r_gpu_uv_transform->integer && RB_RmxScrollTexCoords(scrollSpeed))
++        return;
++
++    timeScale = backEnd.refdef.floatTime;
++
+     if (scrollSpeed[0] == TEXMOD_FROM_ENTITY)
+         adjustedScrollS = (float)(ENTITY_TEXMOD_SHORT(0) * 0.00048828125 * timeScale);
+     else
+@@ -727,6 +745,8 @@ __declspec(noinline) void __cdecl RB_CalcScrollTexCoords(const float scrollSpeed
+ __declspec(noinline) void __cdecl RB_CalcTransformTexCoords(const texModInfo_t *tmi, float *st)
+ {
+     int i;
++    if (r_gpu_uv_transform && r_gpu_uv_transform->integer && RB_RmxTransformTexCoords(tmi))
++        return;
+     for (i = 0; i < tess.numVertices; i++, st += 2) {
+         float s = st[0];
+         float t = st[1];
+-- 
+2.56.1.windows.1
+

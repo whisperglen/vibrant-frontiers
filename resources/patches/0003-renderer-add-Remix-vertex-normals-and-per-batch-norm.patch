@@ -1,0 +1,291 @@
+From b78dc9f21e6e0adeca08b6c87ed34056d472f720 Mon Sep 17 00:00:00 2001
+From: cultleader <cultleader29@gmail.com>
+Date: Tue, 29 Dec 2026 12:50:30 +0200
+Subject: [PATCH 3/6] renderer: add Remix vertex normals and per-batch normal
+ smoothing
+
+---
+ renderer/tr_animation.c  |  2 ++
+ renderer/tr_init.c       |  1 +
+ renderer/tr_shade.c      |  5 +++++
+ renderer/tr_shade_calc.c |  4 ++++
+ renderer/tr_sky.c        |  2 ++
+ renderer/tr_surface.c    | 40 +++++++++++++++++-----------------------
+ 6 files changed, 31 insertions(+), 23 deletions(-)
+
+diff --git a/renderer/tr_animation.c b/renderer/tr_animation.c
+index 3adb80c..726c23b 100644
+--- a/renderer/tr_animation.c
++++ b/renderer/tr_animation.c
+@@ -10,6 +10,7 @@ version 2 or later (see COPYING.txt).
+ #include <stddef.h>
+ #include <string.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ /* Private views of Alice's animation file data (loaded by the model code;
+  * offsets are relative to the loaded blocks, not shared renderer state). */
+@@ -181,4 +182,5 @@ void __cdecl RB_SurfaceAnim(void *surf)
+         vertices += offsetof(anim_weighted_vertex_view_t, weights) + (size_t)weight_count * sizeof(anim_weight_view_t);
+     }
+     tess.numVertices = base_vertex + num_vertices;
++    RB_RmxNormalsWritten(base_vertex);
+ }
+diff --git a/renderer/tr_init.c b/renderer/tr_init.c
+index 4281903..e89db98 100644
+--- a/renderer/tr_init.c
++++ b/renderer/tr_init.c
+@@ -797,6 +797,7 @@ __declspec(noinline) void __cdecl R_Register(void)
+     pc_imageTime = 0;
+ 
+     R_RmxInitShaderOptions();
++    R_RmxInitNormalOptions();
+ }
+ 
+ /* Alice: only the GL_ARB_texture_env_combine interpolate stage (the
+diff --git a/renderer/tr_shade.c b/renderer/tr_shade.c
+index bd271bc..e434575 100644
+--- a/renderer/tr_shade.c
++++ b/renderer/tr_shade.c
+@@ -822,6 +822,7 @@ void __cdecl RB_StageIteratorGeneric(void)
+         qglTexCoordPointer(2, GL_FLOAT, 0, tess.svarsTexcoords[0]);
+     }
+     qglVertexPointer(3, GL_FLOAT, 16, tess.positions);
++    RB_RmxSetNormalArray();
+     LockArrays();
+     if (!setArraysOnce) {
+         qglEnableClientState(GL_TEXTURE_COORD_ARRAY);
+@@ -853,6 +854,7 @@ void __cdecl RB_StageIteratorVertexLitTextureUnfogged(void)
+     qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.svarsColors);
+     qglTexCoordPointer(2, GL_FLOAT, 16, tess.texcoords[0]);
+     qglVertexPointer(3, GL_FLOAT, 16, tess.positions);
++    RB_RmxSetNormalArray();
+     LockArrays();
+ 
+     R_BindAnimatedImage(&XSTAGE(0)->bundle[0]);
+@@ -872,6 +874,7 @@ void __cdecl RB_StageIteratorLightmappedMultitextureUnfogged(void)
+     GL_Cull(SHADER->cullType);
+     GL_State(GLS_DEPTHMASK_TRUE);
+     qglVertexPointer(3, GL_FLOAT, 16, tess.positions);
++    RB_RmxSetNormalArray();
+     qglEnableClientState(GL_COLOR_ARRAY);
+     qglColorPointer(4, GL_UNSIGNED_BYTE, 0, tess.constantColor255);
+ 
+@@ -903,6 +906,7 @@ void __cdecl RB_EndSurface(void)
+ {
+     shaderCommands_t *input = &tess;
+ 
++    RB_RmxEndSurface();
+     if (input->numIndices == 0) return;
+     if (input->indices[SHADER_MAX_INDEXES - 1] != 0)
+         ri.Error(ERR_DROP_LEVEL, "RB_EndSurface() - SHADER_MAX_INDEXES hit");
+@@ -950,6 +954,7 @@ void __cdecl RB_EndSurface(void)
+  */
+ void __cdecl RB_BeginSurface(shader_t *shader, int fogNum)
+ {
++    RB_RmxBeginSurface(shader);
+     tess.numIndices = 0;
+     tess.numVertices = 0;
+     tess.shader = shader;
+diff --git a/renderer/tr_shade_calc.c b/renderer/tr_shade_calc.c
+index 534401c..ba7f22a 100644
+--- a/renderer/tr_shade_calc.c
++++ b/renderer/tr_shade_calc.c
+@@ -197,6 +197,7 @@ void __cdecl DeformText(const char *text)
+ 
+     tess.numIndices = 0;
+     tess.numVertices = 0;
++    RB_RmxClearNormals();
+     color[0] = color[1] = color[2] = color[3] = 255;
+ 
+     for (i = 0; i < len; i++) {
+@@ -243,6 +244,7 @@ static void AutospriteDeform(void)
+     oldVerts = tess.numVertices;
+     tess.numVertices = 0;
+     tess.numIndices = 0;
++    RB_RmxClearNormals();
+ 
+     if (backEnd.currentEntity != &tr.worldEntity) {
+         GlobalVectorToLocal(backEnd.view.axis[1], leftDir);
+@@ -927,6 +929,7 @@ void __cdecl RB_TikiMesh(const uint32_t *surface)
+         tess.texcoords[tess.numVertices + i][1] = st[i * 2 + 1];
+     }
+     tess.numVertices += render;
++    RB_RmxNormalsWritten(tess.numVertices - render);
+ }
+ 
+ void __cdecl LocalMatrixTransformVector(const float *in, const float matrix[3][3], float *out)
+@@ -1224,6 +1227,7 @@ void __cdecl RB_SkelMesh(const unsigned char *surf)
+ 
+     if (r_skelsubdivision->integer > 0)
+         CurvedPNTriangle(r_skelsubdivision->integer, startIndex, tess.numIndices - startIndex, baseVertex);
++    RB_RmxNormalsWritten(baseVertex);
+ }
+ 
+ /* ==========================================================================
+diff --git a/renderer/tr_sky.c b/renderer/tr_sky.c
+index ed9fc5e..0ed751a 100644
+--- a/renderer/tr_sky.c
++++ b/renderer/tr_sky.c
+@@ -29,6 +29,7 @@ version 2 or later (see COPYING.txt).
+ #include <string.h>
+ #include <math.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ 
+ /* The differential test builds with static defined empty to read
+  * the module state. */
+@@ -427,6 +428,7 @@ void __cdecl R_BuildCloudData(void *input)
+     /* set up for drawing */
+     tess.numIndices = 0;
+     tess.numVertices = 0;
++    RB_RmxClearNormals();
+ 
+     if (shader->cloudHeight) {
+         for (i = 0; i < 8; i++) {
+diff --git a/renderer/tr_surface.c b/renderer/tr_surface.c
+index 3dae3b4..29b02ce 100644
+--- a/renderer/tr_surface.c
++++ b/renderer/tr_surface.c
+@@ -11,6 +11,7 @@ version 2 or later (see COPYING.txt).
+ #include <stddef.h>
+ #include <math.h>
+ #include "tr_local.h"
++#include "tr_rmx.h"
+ #include "../qcommon/qfiles.h"
+ 
+ #define SHADER ((shader_t *)(tess.shader))
+@@ -38,14 +39,6 @@ enum
+     if (tess.numVertices + (v) >= SHADER_MAX_VERTEXES || tess.numIndices + (i) >= SHADER_MAX_INDEXES) \
+         RB_CheckOverflow(v, i)
+ 
+-/* Alice copies normals when the shader asks for them, when it uses sphere
+- * lighting, or when the scene has dynamic lights. */
+-static int SurfaceNeedsNormals(void)
+-{
+-    const shader_t *shader = SHADER;
+-    return shader->needsNormal || shader->needsSphereLighting || tr.refdef.num_dlights;
+-}
+-
+ /* Alice clears the batch's dlights for some shaders. */
+ static void AddDlightBits(uint32_t dlightBits)
+ {
+@@ -213,6 +206,8 @@ void __cdecl RB_SurfacePolychain(srfPoly_t *p)
+ 
+     tess.numVertices = numv;
+     tess.hasVertexColors = 1;
++    if (SHADER->needsNormal && p->numVerts >= 3)
++        RB_RmxNormalsWritten(numv - p->numVerts);
+ }
+ 
+ /* Alice's triangle soups carry level of detail: R_CalcLod picks how many of
+@@ -225,7 +220,7 @@ __declspec(noinline) void __cdecl RB_SurfaceTriangles(srfTriangles_t *srf)
+     int collapse[MAX_TRIANGLE_VERTS];
+     uint32_t dlightBits;
+     float lod, minVerts;
+-    int i, numVerts, count, needsNormal;
++    int i, numVerts, count, firstVertex;
+ 
+     dlightBits = srf->dlightBits[backEnd.smpFrame];
+     AddDlightBits(dlightBits);
+@@ -265,7 +260,6 @@ __declspec(noinline) void __cdecl RB_SurfaceTriangles(srfTriangles_t *srf)
+     }
+ 
+     /* The lightmap fields hold the level of detail, so only st is copied. */
+-    needsNormal = SurfaceNeedsNormals();
+     tess.hasVertexColors = 1;
+     for (i = 0; i < count; i++) {
+         const drawVert_t *dv = &verts[i];
+@@ -273,11 +267,9 @@ __declspec(noinline) void __cdecl RB_SurfaceTriangles(srfTriangles_t *srf)
+         tess.positions[n][0] = dv->xyz[0];
+         tess.positions[n][1] = dv->xyz[1];
+         tess.positions[n][2] = dv->xyz[2];
+-        if (needsNormal) {
+-            tess.normals[n][0] = dv->normal[0];
+-            tess.normals[n][1] = dv->normal[1];
+-            tess.normals[n][2] = dv->normal[2];
+-        }
++        tess.normals[n][0] = dv->normal[0];
++        tess.normals[n][1] = dv->normal[1];
++        tess.normals[n][2] = dv->normal[2];
+         tess.texcoords[n][0] = dv->st[0];
+         tess.texcoords[n][1] = dv->st[1];
+         *(uint32_t *)tess.vertexColors[n] = *(const uint32_t *)dv->color;
+@@ -287,7 +279,9 @@ __declspec(noinline) void __cdecl RB_SurfaceTriangles(srfTriangles_t *srf)
+     for (i = 0; i < srf->numVerts; i++)
+         tess.vertexDlightBits[tess.numVertices + i] = dlightBits;
+ 
++    firstVertex = tess.numVertices;
+     tess.numVertices += count;
++    RB_RmxStaticSurfaceNormals(firstVertex, 2);
+ }
+ 
+ void __cdecl RB_SurfaceBeam(void)
+@@ -630,6 +624,7 @@ void __cdecl RB_SurfaceMesh(md3Surface_t *surface)
+     }
+ 
+     tess.numVertices += surface->numVerts;
++    RB_RmxNormalsWritten(Doug);
+ }
+ 
+ __declspec(noinline) void __cdecl RB_SurfaceFace(srfSurfaceFace_t *surf)
+@@ -656,7 +651,7 @@ __declspec(noinline) void __cdecl RB_SurfaceFace(srfSurfaceFace_t *surf)
+ 
+     numPoints = surf->numPoints;
+ 
+-    if (SurfaceNeedsNormals()) {
++    {
+         const float *normal = surf->plane.normal;
+         for (i = 0, ndx = tess.numVertices; i < numPoints; i++, ndx++) {
+             tess.normals[ndx][0] = normal[0];
+@@ -678,6 +673,7 @@ __declspec(noinline) void __cdecl RB_SurfaceFace(srfSurfaceFace_t *surf)
+     }
+ 
+     tess.numVertices += surf->numPoints;
++    RB_RmxStaticSurfaceNormals(Bob, 1);
+ }
+ 
+ /* Alice has no negative r_lodCurveError guard, and sums the view-axis dot
+@@ -713,7 +709,7 @@ __declspec(noinline) void __cdecl RB_SurfaceGrid(srfGridMesh_t *cv)
+     int widthTable[MAX_GRID_SIZE], heightTable[MAX_GRID_SIZE];
+     uint32_t dlightBits;
+     float lodError;
+-    int i, j, rows, irows, vrows, used, lodWidth, lodHeight, numVertexes, needsNormal;
++    int i, j, rows, irows, vrows, used, lodWidth, lodHeight, numVertexes;
+ 
+     dlightBits = cv->dlightBits[backEnd.smpFrame];
+     AddDlightBits(dlightBits);
+@@ -779,7 +775,6 @@ __declspec(noinline) void __cdecl RB_SurfaceGrid(srfGridMesh_t *cv)
+         texCoords = tess.texcoords[numVertexes];
+         color = tess.vertexColors[numVertexes];
+         vDlightBits = &tess.vertexDlightBits[numVertexes];
+-        needsNormal = SurfaceNeedsNormals();
+ 
+         for (i = 0; i < rows; i++) {
+             for (j = 0; j < lodWidth; j++) {
+@@ -792,11 +787,9 @@ __declspec(noinline) void __cdecl RB_SurfaceGrid(srfGridMesh_t *cv)
+                 texCoords[1] = dv->st[1];
+                 texCoords[2] = dv->lightmap[0];
+                 texCoords[3] = dv->lightmap[1];
+-                if (needsNormal) {
+-                    normal[0] = dv->normal[0];
+-                    normal[1] = dv->normal[1];
+-                    normal[2] = dv->normal[2];
+-                }
++                normal[0] = dv->normal[0];
++                normal[1] = dv->normal[1];
++                normal[2] = dv->normal[2];
+                 *(uint32_t *)color = *(const uint32_t *)dv->color;
+                 *vDlightBits++ = dlightBits;
+                 xyz += 4;
+@@ -833,6 +826,7 @@ __declspec(noinline) void __cdecl RB_SurfaceGrid(srfGridMesh_t *cv)
+         }
+ 
+         tess.numVertices += rows * lodWidth;
++        RB_RmxStaticSurfaceNormals(numVertexes, 3);
+ 
+         used += rows - 1;
+     }
+-- 
+2.56.1.windows.1
+

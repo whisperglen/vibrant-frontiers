@@ -1,0 +1,37 @@
+From 77873f99b0f73189621d8216f3605437d2cb37d9 Mon Sep 17 00:00:00 2001
+From: cultleader <cultleader29@gmail.com>
+Date: Tue, 29 Dec 2026 12:53:01 +0200
+Subject: [PATCH 6/6] build: add Remix renderer files to renderer.vcxproj
+
+---
+ renderer/renderer.vcxproj | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/renderer/renderer.vcxproj b/renderer/renderer.vcxproj
+index 93c96d4..a8568b8 100644
+--- a/renderer/renderer.vcxproj
++++ b/renderer/renderer.vcxproj
+@@ -140,12 +140,19 @@
+     <ClCompile Include="tr_util.c">
+       <AdditionalOptions>/arch:IA32 %(AdditionalOptions)</AdditionalOptions>
+     </ClCompile>
++    <ClCompile Include="tr_rmx.c" />
++    <ClCompile Include="tr_rmx_shade.c" />
++    <ClCompile Include="tr_rmx_normals.c" />
++    <ClCompile Include="normal_smoothing.cpp" />
+   </ItemGroup>
+   <ItemGroup>
++    <ClInclude Include="normal_smoothing.h" />
+     <ClInclude Include="qgl.h" />
++    <ClInclude Include="qindie_rmx.h" />
+     <ClInclude Include="tr_draw_images.h" />
+     <ClInclude Include="tr_local.h" />
+     <ClInclude Include="tr_public.h" />
++    <ClInclude Include="tr_rmx.h" />
+   </ItemGroup>
+   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+ </Project>
+\ No newline at end of file
+-- 
+2.56.1.windows.1
+
