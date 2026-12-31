@@ -71,21 +71,27 @@ jobs:
       run: |
         # one package per game, in the game's folder layout: the engine, and the
         # game DLLs in fakk/ (FAKK2) or base/ (Alice), each program with its .pdb
-        # (debug symbols) for crash reports
+        # (debug symbols) for crash reports, plus Remix runtime configs/assets
         $engine = "kdrive.exe", "kdrive.pdb", "SDL3.dll", "OpenAL32.dll" | ForEach-Object { "kdrive/build/Release/$_" }
-        $fakk2 = "vibrant-fakk2-windows-x86"
-        $alice = "vibrant-alice-windows-x86"
+        $fakk2 = "rmx-vibrant-fakk2-windows-x86"
+        $alice = "rmx-vibrant-alice-windows-x86"
 
-        New-Item -ItemType Directory -Force "$fakk2/fakk" | Out-Null
+        New-Item -ItemType Directory -Force "$fakk2/fakk", "$fakk2/.trex" | Out-Null
         Copy-Item $engine $fakk2
+        Copy-Item resources/bridge.conf "$fakk2/.trex/"
+        Copy-Item resources/autoexec.cfg "$fakk2/fakk/"
+        Copy-Item resources/fakk2/kdrive_customise.ini $fakk2
         $src = "kdrive/game_sdks/fakk2_sdk/source/source/Release"
         Copy-Item "$src/cgamex86.dll", "$src/cgamex86.pdb", "$src/gamex86.dll", "$src/gamex86.pdb" "$fakk2/fakk"
 
         # without the Alice SDK, Alice runs on the retail game's DLLs
-        New-Item -ItemType Directory -Force $alice | Out-Null
+        New-Item -ItemType Directory -Force "$alice/base", "$alice/.trex" | Out-Null
         Copy-Item $engine $alice
+        Copy-Item resources/bridge.conf "$alice/.trex/"
+        Copy-Item resources/autoexec.cfg "$alice/base/"
+        Copy-Item resources/alice/pak6_remix.pk3 "$alice/base/"
+        Copy-Item resources/alice/kdrive_customise.ini $alice
         if (Test-Path kdrive/game_sdks/alice_sdk/build_fgame.bat) {
-          New-Item -ItemType Directory -Force "$alice/base" | Out-Null
           $src = "kdrive/game_sdks/alice_sdk/build"
           Copy-Item "$src/cgamex86.dll", "$src/cgamex86.pdb", "$src/fgamex86.dll", "$src/fgamex86.pdb" "$alice/base"
         }
@@ -93,14 +99,16 @@ jobs:
     - name: Upload FAKK2
       uses: actions/upload-artifact@v4
       with:
-        name: vibrant-fakk2-windows-x86
-        path: vibrant-fakk2-windows-x86
+        name: rmx-vibrant-fakk2-windows-x86
+        path: rmx-vibrant-fakk2-windows-x86
+        include-hidden-files: true
 
     - name: Upload Alice
       uses: actions/upload-artifact@v4
       with:
-        name: vibrant-alice-windows-x86
-        path: vibrant-alice-windows-x86
+        name: rmx-vibrant-alice-windows-x86
+        path: rmx-vibrant-alice-windows-x86
+        include-hidden-files: true
 
   # a pushed tag v*: the packages as a GitHub release
   release:
@@ -118,9 +126,9 @@ jobs:
         GH_REPO: ${{ github.repository }}
       run: |
         for game in fakk2 alice; do
-          (cd vibrant-$game-windows-x86 && zip -r ../vibrant-$game-windows-x86.zip .)
+          (cd rmx-vibrant-$game-windows-x86 && zip -r ../rmx-vibrant-$game-windows-x86.zip .)
         done
         gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
           --title "$GITHUB_REF_NAME" \
-          vibrant-fakk2-windows-x86.zip \
-          vibrant-alice-windows-x86.zip
+          rmx-vibrant-fakk2-windows-x86.zip \
+          rmx-vibrant-alice-windows-x86.zip
