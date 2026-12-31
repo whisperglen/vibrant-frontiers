@@ -1,0 +1,2 @@
+# Keep git patches with LF line endings so git apply works on Windows runners
+*.patch text eol=lf
